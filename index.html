@@ -1,0 +1,249 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>냥냥 벽돌깨기</title>
+  <meta name="description" content="키보드로 즐기는 고양이 얼굴 벽돌깨기 게임" />
+  <meta property="og:title" content="냥냥 벽돌깨기" />
+  <meta property="og:description" content="키보드로 즐기는 고양이 얼굴 벽돌깨기 게임" />
+  <meta property="og:type" content="website" />
+  <meta name="twitter:card" content="summary" />
+  <script src="https://cdn.tailwindcss.com"></script>
+  <style>
+    body {
+      margin: 0;
+      user-select: none;
+    }
+  </style>
+</head>
+<body>
+  <main class="flex min-h-screen flex-col items-center justify-center gap-4 bg-[#1a1428] p-4 text-[#fdf0ff]">
+    <h1 class="text-4xl font-bold">🐱 냥냥 벽돌깨기</h1>
+    <div class="flex gap-8 text-lg">
+      <span>점수: <strong id="score">0</strong></span>
+      <span>목숨: <span id="lives">❤️❤️❤️</span></span>
+    </div>
+    <div class="relative">
+      <canvas id="gameCanvas" width="800" height="600" class="max-w-full rounded-xl border-4 border-[#ffb3c6]"></canvas>
+      <p id="message" class="pointer-events-none absolute inset-x-0 top-1/2 -translate-y-1/2 text-center text-xl font-semibold drop-shadow-[0_2px_4px_rgba(0,0,0,0.8)]">
+        스페이스바를 눌러 공을 발사하세요
+      </p>
+    </div>
+    <p class="text-sm opacity-80">← → 방향키(또는 A, D)로 이동 · 스페이스바로 발사</p>
+  </main>
+
+  <script>
+    const canvas = document.getElementById("gameCanvas");
+    const ctx = canvas.getContext("2d");
+    const scoreEl = document.getElementById("score");
+    const livesEl = document.getElementById("lives");
+    const messageEl = document.getElementById("message");
+
+    const W = 800, H = 600, R = 22, COLS = 12, ROWS = 5;
+    const COLORS = ["#ffb3c6", "#ffd6a5", "#fdffb6", "#caffbf", "#a0c4ff"];
+    const PW = 110, PH = 14, BR = 8;
+
+    const MESSAGES = {
+      ready: "스페이스바를 눌러 공을 발사하세요",
+      play: "",
+      over: "게임 오버! 스페이스바로 다시 시작",
+      win: "모든 고양이를 깼어요! 🎉 스페이스바로 다시 시작"
+    };
+
+    function makeCats() {
+      const cats = [];
+      const gap = (W - COLS * R * 2) / (COLS + 1);
+      for (let r = 0; r < ROWS; r++) {
+        for (let c = 0; c < COLS; c++) {
+          cats.push({
+            x: gap + R + c * (R * 2 + gap),
+            y: 70 + r * (R * 2 + 10),
+            alive: true,
+            c: COLORS[r] ?? "#fff"
+          });
+        }
+      }
+      return cats;
+    }
+
+    function drawCat(k) {
+      const { x, y } = k;
+      ctx.fillStyle = k.c;
+      ctx.strokeStyle = "#5a4a6a";
+      ctx.lineWidth = 2;
+      ctx.beginPath();
+      ctx.arc(x, y, R, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.stroke();
+
+      // 귀
+      ctx.fillStyle = "#fff8f0";
+      for (const s of [-1, 1]) {
+        ctx.beginPath();
+        ctx.moveTo(x + s * 13, y - 3);
+        ctx.lineTo(x + s * 15, y - 17);
+        ctx.lineTo(x + s * 4, y - 10);
+        ctx.closePath();
+        ctx.fill();
+        ctx.stroke();
+      }
+
+      // 얼굴
+      ctx.beginPath();
+      ctx.arc(x, y + 2, 12, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.stroke();
+
+      // 눈
+      ctx.fillStyle = "#3a2a4a";
+      ctx.beginPath();
+      ctx.arc(x - 5, y, 1.8, 0, Math.PI * 2);
+      ctx.arc(x + 5, y, 1.8, 0, Math.PI * 2);
+      ctx.fill();
+
+      // 코
+      ctx.fillStyle = "#ff7aa2";
+      ctx.beginPath();
+      ctx.moveTo(x - 2, y + 4);
+      ctx.lineTo(x + 2, y + 4);
+      ctx.lineTo(x, y + 6);
+      ctx.fill();
+
+      // 수염
+      ctx.lineWidth = 1;
+      ctx.beginPath();
+      for (const s of [-1, 1]) {
+        ctx.moveTo(x + s * 6, y + 6);
+        ctx.lineTo(x + s * 15, y + 4);
+        ctx.moveTo(x + s * 6, y + 8);
+        ctx.lineTo(x + s * 15, y + 9);
+      }
+      ctx.stroke();
+    }
+
+    const keys = new Set();
+    let cats = makeCats();
+    let px = W / 2, bx = W / 2, by = H - 60, vx = 0, vy = 0;
+    let score = 0, lives = 3, state = "ready";
+
+    function syncHud() {
+      scoreEl.textContent = score;
+      livesEl.textContent = "❤️".repeat(Math.max(0, lives));
+      messageEl.textContent = MESSAGES[state];
+    }
+
+    function resetBall() {
+      bx = px;
+      by = H - 60;
+      vx = 0;
+      vy = 0;
+    }
+
+    window.addEventListener("keydown", (e) => {
+      keys.add(e.key);
+      if (e.key === " " || e.key.startsWith("Arrow")) e.preventDefault();
+      if (e.key === " " || e.key === "Enter") {
+        if (state === "over" || state === "win") {
+          cats = makeCats();
+          score = 0;
+          lives = 3;
+          state = "ready";
+          resetBall();
+          syncHud();
+        } else if (state === "ready") {
+          state = "play";
+          vx = (Math.random() - 0.5) * 6;
+          vy = -5.5;
+          syncHud();
+        }
+      }
+    });
+
+    window.addEventListener("keyup", (e) => keys.delete(e.key));
+
+    function loop() {
+      if (keys.has("ArrowLeft") || keys.has("a") || keys.has("A")) px -= 9;
+      if (keys.has("ArrowRight") || keys.has("d") || keys.has("D")) px += 9;
+      px = Math.max(PW / 2, Math.min(W - PW / 2, px));
+
+      if (state === "ready") {
+        bx = px;
+        by = H - 40 - BR;
+      }
+
+      if (state === "play") {
+        bx += vx;
+        by += vy;
+
+        if (bx < BR || bx > W - BR) {
+          vx = -vx;
+          bx = Math.max(BR, Math.min(W - BR, bx));
+        }
+        if (by < BR) {
+          vy = Math.abs(vy);
+        }
+
+        const py = H - 40;
+        if (vy > 0 && by + BR >= py && by < py + PH && Math.abs(bx - px) < PW / 2 + BR) {
+          const t = (bx - px) / (PW / 2);
+          const sp = Math.hypot(vx, vy) * 1.01;
+          const a = t * 1.05;
+          vx = sp * Math.sin(a);
+          vy = -sp * Math.cos(a);
+        }
+
+        for (const k of cats) {
+          if (!k.alive) continue;
+          const dx = bx - k.x, dy = by - k.y, d = Math.hypot(dx, dy);
+          if (d < R + BR) {
+            k.alive = false;
+            score += 10;
+            const nx = dx / d, ny = dy / d, dot = vx * nx + vy * ny;
+            vx -= 2 * dot * nx;
+            vy -= 2 * dot * ny;
+            syncHud();
+            break;
+          }
+        }
+
+        if (cats.every((k) => !k.alive)) {
+          state = "win";
+          syncHud();
+        }
+
+        if (by > H + 20) {
+          lives--;
+          state = lives <= 0 ? "over" : "ready";
+          resetBall();
+          syncHud();
+        }
+      }
+
+      // 배경 그리기
+      ctx.fillStyle = "#2b2240";
+      ctx.fillRect(0, 0, W, H);
+
+      // 고양이 벽돌 그리기
+      cats.forEach((k) => k.alive && drawCat(k));
+
+      // 패들 그리기
+      ctx.fillStyle = "#ffb3c6";
+      ctx.beginPath();
+      ctx.roundRect(px - PW / 2, H - 40, PW, PH, 7);
+      ctx.fill();
+
+      // 공 그리기
+      ctx.fillStyle = "#fff";
+      ctx.beginPath();
+      ctx.arc(bx, by, BR, 0, Math.PI * 2);
+      ctx.fill();
+
+      requestAnimationFrame(loop);
+    }
+
+    syncHud();
+    loop();
+  </script>
+</body>
+</html>
